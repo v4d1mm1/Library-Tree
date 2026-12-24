@@ -10,6 +10,7 @@ class Library {
 		this.filterQueryID = 'N/A';
 		this.full_list = new FbMetadbHandleList();
 		this.full_list_need_sort = false;
+		this.incomplete = false;
 		this.initialised = false;
 		this.libNode = [];
 		this.list = new FbMetadbHandleList();
@@ -46,9 +47,10 @@ class Library {
 
 		// Many new tracks at once: reading the library again is much faster than searching the whole list for each of them
 		this.readAgain = $.debounce(() => {
-			// foobar2000 is still loading the library: wait for the rest, but only for about 10 seconds (JSplitter only)
-			if (fb.IsLibraryInitialised && !fb.IsLibraryInitialised() && this.waited++ < 10) return this.readAgain();
+			// wait for the rest of the library, but only for about 10 seconds
+			if (this.loading() && this.waited++ < 10) return this.readAgain();
 			this.waited = 0;
+			this.incomplete = false;
 			this.logTree(); // open nodes, selection and position as they are now
 			this.getLibrary();
 			if (ui.w < 1 || !window.IsVisible) this.upd = 2;
@@ -91,6 +93,7 @@ class Library {
 
 		this.checkView();
 		this.readTreeState(true);
+		this.kept = ppt.process; // the remembered state is still to be restored
 	}
 
 	// Methods
@@ -603,6 +606,32 @@ class Library {
 		}
 	}
 
+	// The library is still loading: what isn't there yet can't be restored, but it stays remembered.
+	// Anything that was opened, closed, selected or scrolled in the meantime counts.
+	keepState() {
+		const k = this.kept;
+		const id = v => JSON.stringify(v).toUpperCase();
+		const ids = arr => new Set(arr.map(id));
+		const open = ids(this.expand);
+		const known = ids(k.expand);
+		const sel = id(this.sel);
+		const all = id([this.expand, this.sel, sbar.scroll]);
+		if (!k.all) { // the tree as it was just restored
+			k.open = open;
+			k.selected = sel;
+			k.all = all;
+		}
+		const closed = v => k.open.has(id(v)) && !open.has(id(v));
+		this.expand = k.expand.filter(v => !closed(v)).concat(this.expand.filter(v => !known.has(id(v))));
+		if (sel == k.selected) this.sel = k.sel;
+		if (all == k.all) this.scr = k.scr;
+	}
+
+	// Is foobar2000 still loading the library? Only JSplitter can tell
+	loading() {
+		return ppt.libSource == 1 && !ppt.fixedPlaylist && fb.IsLibraryInitialised && !fb.IsLibraryInitialised();
+	}
+
 	logFilter() {
 		ppt.process = true;
 		const key = !ppt.rememberView ? 'def' : panel.viewName;
@@ -612,7 +641,10 @@ class Library {
 	}
 
 	logTree() {
-		if (!pop.tree.length) return;
+		if (!pop.tree.length) {
+			if (this.kept) ppt.process = true;
+			return;
+		}
 		let i = 0;
 		let ix = -1;
 		let level = 0;
@@ -649,6 +681,7 @@ class Library {
 				})
 			}
 		}
+		if (this.kept) this.keepState();
 		this.sortByLevel(this.expand);
 		if (ppt.rememberTree) {
 			const key = !ppt.rememberView ? 'def' : panel.viewName;
@@ -857,6 +890,7 @@ class Library {
 	}
 
 	rootNodes(lib_update, process) {
+		this.kept = lib_update && process && (this.incomplete || this.loading()) ? { expand: this.expand, sel: this.sel, scr: this.scr } : null;
 		if (!this.list.Count) return;
 		this.root = [];
 		let i = 0;
@@ -996,6 +1030,7 @@ class Library {
 				sbar.reset();
 				panel.treePaint();
 			}
+			if (this.kept) this.logTree();
 		} else this.treeState(false, ppt.rememberTree);
 		if (panel.imgView && total) img.load();
 		if (lib_update && !process) {
@@ -1077,7 +1112,10 @@ class Library {
 					const missing = handleList.Clone();
 					all.Sort();
 					missing.MakeDifference(all);
-					if (!missing.Count) return this.readAgain();
+					if (!missing.Count) {
+						this.incomplete = true;
+						return this.readAgain();
+					}
 				}
 				if (handleList.Count) this.added(handleList);
 				if (this.noListUpd) break;
