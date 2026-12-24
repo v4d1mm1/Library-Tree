@@ -43,6 +43,17 @@ class Library {
 			pop.getTreeSel();
 		}, 500);
 
+		// Many new tracks at once: reading the library again is much faster than searching the whole list for each of them
+		this.readAgain = $.debounce(() => {
+			this.logTree(); // open nodes, selection and position as they are now
+			this.getLibrary();
+			if (ui.w < 1 || !window.IsVisible) this.upd = 2;
+			else {
+				this.lib_update();
+				this.lib_update.flush();
+			}
+		}, 1000);
+
 		this.playlist_update = $.debounce((playlistIndex) => {
 			this.searchCache = {};
 			this.treeState(false, 2);
@@ -1052,10 +1063,18 @@ class Library {
 		this.noListUpd = false;
 		switch (handleType) {
 			case 0: {
-				let origList = this.list.Clone();
+				let origList = this.full_list.Clone();
 				origList.Sort();
 				handleList.Sort();
 				handleList.MakeDifference(origList);
+				if (handleList.Count >= 100) {
+					// reading the library again only works if foobar2000 already returns all of the new tracks
+					const all = fb.GetLibraryItems();
+					const missing = handleList.Clone();
+					all.Sort();
+					missing.MakeDifference(all);
+					if (!missing.Count) return this.readAgain();
+				}
 				if (handleList.Count) this.added(handleList);
 				if (this.noListUpd) break;
 				if (ui.w < 1 || !window.IsVisible) this.upd = 2;
