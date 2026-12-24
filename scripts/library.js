@@ -27,6 +27,7 @@ class Library {
 		this.upd_search = false;
 		this.v2_init = fb.Version.startsWith('2') && fb.IsLibraryEnabled();
 		this.validSearch = true;
+		this.waited = 0;
 
 		ppt.autoExpandLimit = $.clamp(ppt.autoExpandLimit, 10, 1000);
 
@@ -45,6 +46,9 @@ class Library {
 
 		// Many new tracks at once: reading the library again is much faster than searching the whole list for each of them
 		this.readAgain = $.debounce(() => {
+			// foobar2000 is still loading the library: wait for the rest, but only for about 10 seconds (JSplitter only)
+			if (fb.IsLibraryInitialised && !fb.IsLibraryInitialised() && this.waited++ < 10) return this.readAgain();
+			this.waited = 0;
 			this.logTree(); // open nodes, selection and position as they are now
 			this.getLibrary();
 			if (ui.w < 1 || !window.IsVisible) this.upd = 2;
